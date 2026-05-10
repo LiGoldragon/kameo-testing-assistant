@@ -278,6 +278,175 @@ async fn transient_supervision_restarts_after_unhandled_tell_error()
     Ok(())
 }
 
+struct ResetSupervisorActor {
+    worker: ActorRef<ResettingWorkerActor>,
+}
+
+struct ResetSupervisorArguments {
+    starts: Arc<AtomicUsize>,
+    start_sender: watch::Sender<usize>,
+}
+
+impl Actor for ResetSupervisorActor {
+    type Args = ResetSupervisorArguments;
+    type Error = Infallible;
+
+    async fn on_start(
+        arguments: Self::Args,
+        supervisor_reference: ActorRef<Self>,
+    ) -> Result<Self, Self::Error> {
+        let worker = ResettingWorkerActor::supervise(
+            &supervisor_reference,
+            ResettingWorkerActor::new(10, arguments.starts, arguments.start_sender),
+        )
+        .restart_policy(RestartPolicy::Permanent)
+        .spawn()
+        .await;
+
+        Ok(Self { worker })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ResettingWorkerActor {
+    value: usize,
+    starts: Arc<AtomicUsize>,
+    start_sender: watch::Sender<usize>,
+}
+
+impl ResettingWorkerActor {
+    fn new(value: usize, starts: Arc<AtomicUsize>, start_sender: watch::Sender<usize>) -> Self {
+        Self {
+            value,
+            starts,
+            start_sender,
+        }
+    }
+}
+
+impl Actor for ResettingWorkerActor {
+    type Args = Self;
+    type Error = Infallible;
+
+    async fn on_start(
+        state: Self::Args,
+        _actor_reference: ActorRef<Self>,
+    ) -> Result<Self, Self::Error> {
+        let start_count = state.starts.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = state.start_sender.send(start_count);
+        Ok(state)
+    }
+}
+
+struct IncreaseResettingWorker;
+
+impl Message<IncreaseResettingWorker> for ResettingWorkerActor {
+    type Reply = usize;
+
+    async fn handle(
+        &mut self,
+        _message: IncreaseResettingWorker,
+        _context: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.value += 1;
+        self.value
+    }
+}
+
+impl Message<IncreaseResettingWorker> for ResetSupervisorActor {
+    type Reply = usize;
+
+    async fn handle(
+        &mut self,
+        message: IncreaseResettingWorker,
+        _context: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.worker.ask(message).await.unwrap_or(0)
+    }
+}
+
+struct ReadResettingWorker;
+
+impl Message<ReadResettingWorker> for ResettingWorkerActor {
+    type Reply = usize;
+
+    async fn handle(
+        &mut self,
+        _message: ReadResettingWorker,
+        _context: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.value
+    }
+}
+
+impl Message<ReadResettingWorker> for ResetSupervisorActor {
+    type Reply = usize;
+
+    async fn handle(
+        &mut self,
+        message: ReadResettingWorker,
+        _context: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.worker.ask(message).await.unwrap_or(0)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ResetFailure;
+
+struct FailResettingWorker;
+
+impl Message<FailResettingWorker> for ResettingWorkerActor {
+    type Reply = Result<(), ResetFailure>;
+
+    async fn handle(
+        &mut self,
+        _message: FailResettingWorker,
+        _context: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Err(ResetFailure)
+    }
+}
+
+impl Message<FailResettingWorker> for ResetSupervisorActor {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        message: FailResettingWorker,
+        _context: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let _ = self.worker.tell(message).await;
+    }
+}
+
+#[tokio::test]
+async fn supervised_restart_reconstructs_from_args_not_mutated_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    let starts = Arc::new(AtomicUsize::new(0));
+    let (start_sender, mut start_receiver) = watch::channel(0);
+    let supervisor = ResetSupervisorActor::spawn(ResetSupervisorArguments {
+        starts,
+        start_sender,
+    });
+
+    start_receiver.changed().await?;
+    assert_eq!(*start_receiver.borrow(), 1);
+
+    assert_eq!(supervisor.ask(IncreaseResettingWorker).await?, 11);
+    assert_eq!(supervisor.ask(IncreaseResettingWorker).await?, 12);
+
+    supervisor.tell(FailResettingWorker).await?;
+    start_receiver.changed().await?;
+    assert_eq!(*start_receiver.borrow(), 2);
+
+    assert_eq!(supervisor.ask(ReadResettingWorker).await?, 10);
+
+    supervisor.stop_gracefully().await?;
+    supervisor.wait_for_shutdown().await;
+    Ok(())
+}
+
 #[derive(Default)]
 struct LinkedProbeActor {
     received_messages: usize,
