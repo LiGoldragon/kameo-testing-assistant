@@ -1,2 +1,2 @@
 #![forbid(unsafe_code)]
-#![doc = include_str!("../README.md")]
+//! Compile-tested Kameo experiments for Persona actor-runtime decisions.
