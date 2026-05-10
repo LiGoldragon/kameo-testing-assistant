@@ -1,0 +1,23 @@
+[package]
+name         = "kameo-testing-assistant"
+version      = "0.1.0"
+edition      = "2024"
+rust-version = "1.88.0"
+license      = "MIT OR Apache-2.0"
+repository   = "https://github.com/LiGoldragon/kameo-testing-assistant"
+description  = "Designer-assistant experiments for Kameo actor-system fit."
+publish      = false
+
+[lib]
+name = "kameo_testing_assistant"
+path = "src/lib.rs"
+
+[dependencies]
+kameo = "0.20.0"
+thiserror = "2"
+tokio = { version = "1.47", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused      = { level = "warn", priority = -1 }
+dead_code   = "warn"
