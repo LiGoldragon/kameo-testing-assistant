@@ -4,7 +4,7 @@ This repo follows the primary workspace contract. Read:
 
 1. `/home/li/primary/ESSENCE.md`
 2. `/home/li/primary/repos/lore/AGENTS.md`
-3. `/home/li/primary/protocols/orchestration.md`
+3. `/home/li/primary/orchestrate/AGENTS.md`
 4. `/home/li/primary/skills/rust-discipline.md`
 5. `/home/li/primary/skills/actor-systems.md`
 6. `/home/li/primary/skills/nix-discipline.md`
